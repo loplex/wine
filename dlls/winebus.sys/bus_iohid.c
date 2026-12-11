@@ -381,6 +381,55 @@ exit:
     if (!ret) desc->bus_type = BUS_TYPE_UNKNOWN;
 }
 
+static BOOL is_input_device_usage(UINT usage_page, UINT usage)
+{
+    if (usage_page == HID_USAGE_PAGE_DIGITIZER) return TRUE;
+    if (usage_page != HID_USAGE_PAGE_GENERIC) return FALSE;
+    return usage == HID_USAGE_GENERIC_MOUSE || usage == HID_USAGE_GENERIC_KEYBOARD ||
+           usage == HID_USAGE_GENERIC_KEYPAD;
+}
+
+static const char *get_device_ignore_reason(IOHIDDeviceRef IOHIDDevice, const struct device_desc *desc,
+                                            const USAGE_AND_PAGE *usages)
+{
+    CFArrayRef pairs;
+    CFTypeRef value;
+    CFIndex i, count;
+
+    /* Built-in devices (keyboard, trackpad, Touch Bar, sensors, ...) are of no use
+     * to Windows applications, and opening some of them triggers a permission
+     * prompt for input monitoring. */
+    if ((value = IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDBuiltInKey))) &&
+        ((CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value)) ||
+         (CFGetTypeID(value) == CFNumberGetTypeID() && CFNumberToDWORD(value))))
+        return "built-in device";
+    if (desc->bus_type != BUS_TYPE_USB && desc->bus_type != BUS_TYPE_BLUETOOTH)
+        return "not a USB or Bluetooth device";
+    if (desc->vid == 0x05ac || desc->vid == 0x004c) return "Apple device";
+
+    /* Keyboards, keypads, mice and digitizers are handled by the host and opening
+     * them triggers a permission prompt for input monitoring. Check every top-level
+     * collection, not only the primary one. */
+    if (is_input_device_usage(usages->UsagePage, usages->Usage)) return "keyboard, mouse or digitizer";
+    if (!(pairs = IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDDeviceUsagePairsKey)))) return NULL;
+    if (CFGetTypeID(pairs) != CFArrayGetTypeID()) return NULL;
+
+    count = CFArrayGetCount(pairs);
+    for (i = 0; i < count; i++)
+    {
+        CFDictionaryRef pair = CFArrayGetValueAtIndex(pairs, i);
+        CFNumberRef page, usage;
+
+        if (CFGetTypeID(pair) != CFDictionaryGetTypeID()) continue;
+        if (!(page = CFDictionaryGetValue(pair, CFSTR(kIOHIDDeviceUsagePageKey)))) continue;
+        if (!(usage = CFDictionaryGetValue(pair, CFSTR(kIOHIDDeviceUsageKey)))) continue;
+        if (is_input_device_usage(CFNumberToDWORD(page), CFNumberToDWORD(usage)))
+            return "keyboard, mouse or digitizer";
+    }
+
+    return NULL;
+}
+
 static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *sender, IOHIDDeviceRef IOHIDDevice)
 {
     struct device_desc desc =
@@ -390,6 +439,7 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
     };
     struct iohid_device *impl;
     USAGE_AND_PAGE usages;
+    const char *reason;
     CFStringRef str;
 
     usages.UsagePage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsagePageKey)));
@@ -409,14 +459,15 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
             desc.bus_type = BUS_TYPE_USB;
     }
 
-    if (usages.UsagePage != HID_USAGE_PAGE_GENERIC ||
-        !(usages.Usage == HID_USAGE_GENERIC_JOYSTICK || usages.Usage == HID_USAGE_GENERIC_GAMEPAD))
+    /* Like the Linux hidraw backend, expose generic HID devices (e.g. with vendor-defined
+     * usage pages) besides joysticks and gamepads, but leave out built-in devices and
+     * keyboards, mice and digitizers. */
+    if ((usages.UsagePage != HID_USAGE_PAGE_GENERIC ||
+         !(usages.Usage == HID_USAGE_GENERIC_JOYSTICK || usages.Usage == HID_USAGE_GENERIC_GAMEPAD)) &&
+        (reason = get_device_ignore_reason(IOHIDDevice, &desc, &usages)))
     {
-        /* winebus isn't currently meant to handle anything but these, and
-         * opening keyboards, mice, or the Touch Bar on older MacBooks triggers
-         * a permissions dialog for input monitoring.
-         */
-        WARN("Ignoring HID device %p (vid %04x, pid %04x): not a joystick or gamepad\n", IOHIDDevice, desc.vid, desc.pid);
+        WARN("Ignoring HID device %p (vid %04x, pid %04x, usages %04x:%04x): %s\n", IOHIDDevice,
+             desc.vid, desc.pid, usages.UsagePage, usages.Usage, reason);
         return;
     }
 
