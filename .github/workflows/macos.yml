@@ -104,7 +104,7 @@ jobs:
             ${{ runner.temp }}/wine-work/build/config.log
             ${{ runner.temp }}/wine-work/*.log
 
-  # Artifacts expire, so also keep the latest build of each branch in a draft release.
+  # Artifacts expire, so also store every build in a draft release.
   release:
     needs: build
     runs-on: ubuntu-latest
@@ -129,4 +129,4 @@ jobs:
           BRANCH: ${{ inputs.branch || 'master' }}
           COMMIT: ${{ needs.build.outputs.commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/macos/release.sh "$BRANCH" "$COMMIT" "$RUN_URL" dist/wine-*.tar.xz
+        run: .github/macos/release.sh "$BRANCH" "$COMMIT" "${{ github.run_number }}" "$RUN_URL" dist/wine-*.tar.xz
