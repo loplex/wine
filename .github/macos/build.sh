@@ -5,15 +5,16 @@
 # (FreeType, GnuTLS, SDL2, MoltenVK), Gecko, Mono and the .app wrapper come from
 # the Gcenx Wine package. Everything built from the Wine source is replaced.
 #
-# Usage: WORK=<dir outside the source tree> build.sh deps|configure|build|package|smoke
+# Usage: WORK=<dir outside the source tree> [SRC=<source tree>] [SLUG=<name>] build.sh deps|configure|build|package|smoke
 set -euo pipefail
 
 BASE_VERSION=11.23
 BASE_SHA256=65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40
 BASE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/$BASE_VERSION/wine-devel-$BASE_VERSION-macos-x64.tar.xz"
-APP_NAME="Wine Master"
+SLUG=${SLUG:-local}
+APP_NAME="Wine $SLUG"
 
-SRC=$(cd "$(dirname "$0")/../.." && pwd)
+SRC=$(cd "${SRC:-$(dirname "$0")/../..}" && pwd)
 : "${WORK:?set WORK to a directory outside the source tree}"
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
@@ -101,7 +102,7 @@ package()
 
     version=$(git -C "$SRC" rev-parse --short=11 HEAD)
     plutil -replace CFBundleName -string "$APP_NAME" "$APP/Contents/Info.plist"
-    plutil -replace CFBundleIdentifier -string "io.github.loplex.wine" "$APP/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "io.github.loplex.wine.$SLUG" "$APP/Contents/Info.plist"
     plutil -replace CFBundleVersion -string "$version" "$APP/Contents/Info.plist"
     echo "Built from commit $(git -C "$SRC" rev-parse HEAD); libraries from $BASE_URL" > "$res/share/wine/BUILD-INFO.txt"
     codesign -f -s - "$APP"
@@ -110,7 +111,7 @@ package()
         grep -E "^\s+(/opt|/usr/local|/Users)"; then
         echo "error: the package depends on files outside of it" >&2; exit 1
     fi
-    /usr/bin/tar -cJ --options xz:threads=0 -f "$WORK/wine-$version-macos-x86_64.tar.xz" -C "$WORK" "$APP_NAME.app"
+    /usr/bin/tar -cJ --options xz:threads=0 -f "$WORK/wine-$SLUG-$version-macos-x86_64.tar.xz" -C "$WORK" "$APP_NAME.app"
     ls -lh "$WORK"/wine-*.tar.xz
 }
 

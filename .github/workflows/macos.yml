@@ -1,16 +1,26 @@
 # Builds a self-contained x86_64 (wow64) Wine.app for macOS.
+#
+# The branch to build doesn't need to contain this workflow:
+#   gh workflow run macos.yml --ref macos-build -f branch=<branch>
+# Pushing to macos-build builds master.
 name: macOS build
+run-name: Build ${{ inputs.branch || 'master' }}
 
 on:
   push:
     branches: [macos-build]
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch (or tag) to build
+        required: true
+        default: master
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-build-${{ github.ref }}
+  group: macos-build-${{ inputs.branch || 'master' }}
   cancel-in-progress: true
 
 jobs:
@@ -18,16 +28,28 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 330
     env:
+      BRANCH: ${{ inputs.branch || 'master' }}
       CCACHE_MAXSIZE: 2G
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out the Wine source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Check out the build scripts
+        uses: actions/checkout@v7
+        with:
+          path: .macos-ci
+          sparse-checkout: .github
 
       - name: Set up directories
         run: |
           echo "WORK=$RUNNER_TEMP/wine-work" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "SRC=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "SLUG=$(printf %s "$BRANCH" | tr -c 'A-Za-z0-9.-' '-')" >> "$GITHUB_ENV"
 
       - name: Install build tools
         run: |
@@ -41,13 +63,13 @@ jobs:
           restore-keys: ccache-
 
       - name: Fetch runtime libraries
-        run: .github/macos/build.sh deps
+        run: .macos-ci/.github/macos/build.sh deps
 
       - name: Configure
-        run: .github/macos/build.sh configure
+        run: .macos-ci/.github/macos/build.sh configure
 
       - name: Build
-        run: .github/macos/build.sh build
+        run: .macos-ci/.github/macos/build.sh build
 
       - uses: actions/cache/save@v6
         if: always()
@@ -56,15 +78,15 @@ jobs:
           key: ccache-${{ github.run_id }}
 
       - name: Package
-        run: .github/macos/build.sh package
+        run: .macos-ci/.github/macos/build.sh package
 
       - name: Smoke test
         timeout-minutes: 15
-        run: .github/macos/build.sh smoke
+        run: .macos-ci/.github/macos/build.sh smoke
 
       - uses: actions/upload-artifact@v7
         with:
-          name: wine-macos-x86_64
+          name: wine-${{ env.SLUG }}-macos-x86_64
           path: ${{ runner.temp }}/wine-work/wine-*.tar.xz
           compression-level: 0
           if-no-files-found: error
