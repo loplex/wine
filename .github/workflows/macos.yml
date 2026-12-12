@@ -1,0 +1,78 @@
+# Builds a self-contained x86_64 (wow64) Wine.app for macOS.
+name: macOS build
+
+on:
+  push:
+    branches: [macos-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 330
+    env:
+      CCACHE_MAXSIZE: 2G
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up directories
+        run: |
+          echo "WORK=$RUNNER_TEMP/wine-work" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+          brew install bison ccache freetype gettext gnutls mingw-w64 molten-vk sdl2-compat
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
+      - name: Fetch runtime libraries
+        run: .github/macos/build.sh deps
+
+      - name: Configure
+        run: .github/macos/build.sh configure
+
+      - name: Build
+        run: .github/macos/build.sh build
+
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ github.run_id }}
+
+      - name: Package
+        run: .github/macos/build.sh package
+
+      - name: Smoke test
+        timeout-minutes: 15
+        run: .github/macos/build.sh smoke
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wine-macos-x86_64
+          path: ${{ runner.temp }}/wine-work/wine-*.tar.xz
+          compression-level: 0
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs
+          path: |
+            ${{ runner.temp }}/wine-work/build/config.log
+            ${{ runner.temp }}/wine-work/*.log
