@@ -27,6 +27,9 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 330
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     env:
       BRANCH: ${{ inputs.branch || 'master' }}
       CCACHE_MAXSIZE: 2G
@@ -34,6 +37,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - name: Check out the Wine source
+        id: source
         uses: actions/checkout@v7
         with:
           ref: ${{ env.BRANCH }}
@@ -85,6 +89,7 @@ jobs:
         run: .macos-ci/.github/macos/build.sh smoke
 
       - uses: actions/upload-artifact@v7
+        id: artifact
         with:
           name: wine-${{ env.SLUG }}-macos-x86_64
           path: ${{ runner.temp }}/wine-work/wine-*.tar.xz
@@ -98,3 +103,30 @@ jobs:
           path: |
             ${{ runner.temp }}/wine-work/build/config.log
             ${{ runner.temp }}/wine-work/*.log
+
+  # Artifacts expire, so also keep the latest build of each branch in a draft release.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: dist
+          merge-multiple: true
+
+      - name: Store in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch || 'master' }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/macos/release.sh "$BRANCH" "$COMMIT" "$RUN_URL" dist/wine-*.tar.xz
